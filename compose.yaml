@@ -1,0 +1,9 @@
+services:
+  million-crosses-bot:
+    build: .
+    container_name: million-crosses-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data

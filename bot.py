@@ -1,0 +1,91 @@
+import asyncio, json, os, random, threading
+from pathlib import Path
+import vk_api
+from dotenv import load_dotenv
+from vk_api.bot_longpoll import VkBotEventType, VkBotLongPoll
+
+load_dotenv()
+TOKEN=os.getenv('VK_GROUP_TOKEN','').strip(); GROUP_ID_RAW=os.getenv('VK_GROUP_ID','').strip(); ADMIN_IDS_RAW=os.getenv('ADMIN_IDS','').strip()
+GOAL=1_000_000; STATE_FILE=Path('state.json'); QUEUE_MAXSIZE=1000
+HELP='''🧵 МИЛЛИОН КРЕСТИКОВ\n\nКоманды:\n/add 350 — добавить крестики в общую копилку\n/progress — показать общий прогресс\n/help — показать справку\n\nБот не ведёт личную статистику участников и не сохраняет данные игроков.'''
+
+def admins(raw):
+    out=set()
+    for x in raw.split(','):
+        if x.strip(): out.add(int(x.strip()))
+    return out
+
+def config():
+    if not TOKEN or not GROUP_ID_RAW: raise RuntimeError('Заполните VK_GROUP_TOKEN и VK_GROUP_ID в .env')
+    return int(GROUP_ID_RAW), admins(ADMIN_IDS_RAW)
+
+def load_total():
+    if not STATE_FILE.exists(): save_total(0); return 0
+    try: return max(0,int(json.loads(STATE_FILE.read_text(encoding='utf-8')).get('total',0)))
+    except Exception as e: raise RuntimeError('Некорректный state.json') from e
+
+def save_total(n):
+    tmp=STATE_FILE.with_suffix('.tmp'); tmp.write_text(json.dumps({'total':int(n)},ensure_ascii=False,indent=2),encoding='utf-8'); tmp.replace(STATE_FILE)
+
+def change_total(delta):
+    n=max(0,load_total()+delta); save_total(n); return n
+
+def set_total(n): n=max(0,n); save_total(n); return n
+
+def fmt(n): return f'{n:,}'.replace(',',' ')
+
+def bar(n,w=20):
+    f=round(min(max(n/GOAL,0),1)*w); return '█'*f+'░'*(w-f)
+
+def progress(n):
+    p=min(n/GOAL*100,100); r=max(GOAL-n,0)
+    s=f'🧵 МИЛЛИОН КРЕСТИКОВ\n\n{bar(n)}\nСобрано: {fmt(n)} / {fmt(GOAL)}\nПрогресс: {p:.2f}%\n'
+    return s+('\n🏆 МИЛЛИОН СОБРАН! Мы сделали это! 🪡✨' if n>=GOAL else f'\nОсталось: {fmt(r)} крестиков 🪡')
+
+def nonneg(s):
+    s=s.strip().replace(' ','')
+    return int(s) if s.isdigit() else None
+
+def positive(s):
+    n=nonneg(s); return n if n and n>0 else None
+
+async def send(vk,peer,text):
+    await asyncio.to_thread(vk.messages.send,peer_id=peer,message=text,random_id=random.randint(1,2147483647))
+
+async def process(vk,m,admins_set):
+    sender=m.get('from_id'); peer=m.get('peer_id'); text=(m.get('text') or '').strip()
+    if not isinstance(peer,int) or not text: return
+    parts=text.split(maxsplit=1); cmd=parts[0].lower(); arg=parts[1] if len(parts)>1 else ''
+    if cmd=='/help': await send(vk,peer,HELP); return
+    if cmd=='/progress': await send(vk,peer,progress(await asyncio.to_thread(load_total))); return
+    if cmd=='/add':
+        n=positive(arg)
+        if n is None: await send(vk,peer,'Укажите положительное целое число.\nНапример: /add 350'); return
+        total=await asyncio.to_thread(change_total,n); await send(vk,peer,f'🪡 В общую копилку добавлено {fmt(n)} крестиков!\n\n{progress(total)}'); return
+    if cmd in ('/sub','/set'):
+        if sender not in admins_set: await send(vk,peer,'Эта команда доступна только администратору.'); return
+        n=positive(arg) if cmd=='/sub' else nonneg(arg)
+        if n is None: await send(vk,peer,'Укажите целое неотрицательное число.'); return
+        total=await asyncio.to_thread(change_total,-n) if cmd=='/sub' else await asyncio.to_thread(set_total,n)
+        await send(vk,peer,f'🔧 {"Вычтено: "+fmt(n) if cmd=="/sub" else "Общий счёт установлен на "+fmt(total)}.\n\n{progress(total)}')
+
+def reader(loop,queue,gid):
+    session=vk_api.VkApi(token=TOKEN); lp=VkBotLongPoll(session,gid)
+    for event in lp.listen():
+        if event.type==VkBotEventType.MESSAGE_NEW: loop.call_soon_threadsafe(queue.put_nowait,event.obj.message)
+
+async def worker(queue,vk,admins_set):
+    while True:
+        m=await queue.get()
+        try: await process(vk,m,admins_set)
+        except Exception as e: print(f'Ошибка обработки: {type(e).__name__}')
+        finally: queue.task_done()
+
+async def main():
+    gid,admins_set=config(); vk=vk_api.VkApi(token=TOKEN).get_api(); q=asyncio.Queue(maxsize=QUEUE_MAXSIZE); loop=asyncio.get_running_loop()
+    w=asyncio.create_task(worker(q,vk,admins_set)); t=threading.Thread(target=reader,args=(loop,q,gid),daemon=True); t.start()
+    print(f'Бот запущен. Очередь: {QUEUE_MAXSIZE}. Хранится только state.json')
+    try: await asyncio.Event().wait()
+    finally: w.cancel(); await asyncio.gather(w,return_exceptions=True)
+
+if __name__=='__main__': asyncio.run(main())
