@@ -6,7 +6,7 @@ from vk_api.bot_longpoll import VkBotEventType, VkBotLongPoll
 
 load_dotenv()
 TOKEN=os.getenv('VK_GROUP_TOKEN','').strip(); GROUP_ID_RAW=os.getenv('VK_GROUP_ID','').strip(); ADMIN_IDS_RAW=os.getenv('ADMIN_IDS','').strip()
-GOAL=1_000_000; STATE_FILE=Path('state.json'); QUEUE_MAXSIZE=1000
+GOAL=1_000_000; STATE_FILE=Path(os.getenv('STATE_FILE') or 'data/state.json'); QUEUE_MAXSIZE=1000
 HELP='''🧵 МИЛЛИОН КРЕСТИКОВ\n\nКоманды:\n/add 350 — добавить крестики в общую копилку\n/progress — показать общий прогресс\n/help — показать справку\n\nБот не ведёт личную статистику участников и не сохраняет данные игроков.'''
 
 def admins(raw):
@@ -25,6 +25,7 @@ def load_total():
     except Exception as e: raise RuntimeError('Некорректный state.json') from e
 
 def save_total(n):
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp=STATE_FILE.with_suffix('.tmp'); tmp.write_text(json.dumps({'total':int(n)},ensure_ascii=False,indent=2),encoding='utf-8'); tmp.replace(STATE_FILE)
 
 def change_total(delta):
