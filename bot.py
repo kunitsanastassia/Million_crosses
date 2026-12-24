@@ -7,7 +7,7 @@ from vk_api.bot_longpoll import VkBotEventType, VkBotLongPoll
 load_dotenv()
 TOKEN=os.getenv('VK_GROUP_TOKEN','').strip(); GROUP_ID_RAW=os.getenv('VK_GROUP_ID','').strip(); ADMIN_IDS_RAW=os.getenv('ADMIN_IDS','').strip()
 GOAL=1_000_000; STATE_FILE=Path(os.getenv('STATE_FILE') or 'data/state.json'); QUEUE_MAXSIZE=1000
-HELP='''🧵 МИЛЛИОН КРЕСТИКОВ\n\nКоманды:\n/add 350 — добавить крестики в общую копилку\n/progress — показать общий прогресс\n/help — показать справку\n\nБот не ведёт личную статистику участников и не сохраняет данные игроков.'''
+HELP='''🧵 МИЛЛИОН КРЕСТИКОВ\n\nКоманда для всех:\n/add 350 — добавить крестики в общую копилку\n\nКоманды администратора:\n/progress — показать общий прогресс\n/help — показать справку\n/sub 350 — вычесть крестики\n/set 1500 — установить общий счёт\n\nБот не ведёт личную статистику участников и не сохраняет данные игроков.'''
 
 def admins(raw):
     out=set()
@@ -57,6 +57,8 @@ async def process(vk,m,admins_set):
     sender=m.get('from_id'); peer=m.get('peer_id'); text=(m.get('text') or '').strip()
     if not isinstance(peer,int) or not text: return
     parts=text.split(maxsplit=1); cmd=parts[0].lower(); arg=parts[1] if len(parts)>1 else ''
+    if cmd in ('/help','/progress','/sub','/set') and sender not in admins_set:
+        await send(vk,peer,'Эта команда доступна только администратору. Чтобы внести крестики, отправьте /add и число, например /add 350.'); return
     if cmd=='/help': await send(vk,peer,HELP); return
     if cmd=='/progress': await send(vk,peer,progress(await asyncio.to_thread(load_total))); return
     if cmd=='/add':
@@ -64,7 +66,6 @@ async def process(vk,m,admins_set):
         if n is None: await send(vk,peer,'Укажите положительное целое число.\nНапример: /add 350'); return
         total=await asyncio.to_thread(change_total,n); await send(vk,peer,f'🪡 В общую копилку добавлено {fmt(n)} крестиков!\n\n{progress(total)}'); return
     if cmd in ('/sub','/set'):
-        if sender not in admins_set: await send(vk,peer,'Эта команда доступна только администратору.'); return
         n=positive(arg) if cmd=='/sub' else nonneg(arg)
         if n is None: await send(vk,peer,'Укажите целое неотрицательное число.'); return
         total=await asyncio.to_thread(change_total,-n) if cmd=='/sub' else await asyncio.to_thread(set_total,n)
