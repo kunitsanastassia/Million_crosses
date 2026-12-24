@@ -64,7 +64,7 @@ async def process(vk,m,admins_set):
     if cmd=='/add':
         n=positive(arg)
         if n is None: await send(vk,peer,'Укажите положительное целое число.\nНапример: /add 350'); return
-        total=await asyncio.to_thread(change_total,n); await send(vk,peer,f'🪡 В общую копилку добавлено {fmt(n)} крестиков!\n\n{progress(total)}'); return
+        total=await asyncio.to_thread(change_total,n); await send(vk,peer,f'🪡 В общую копилку добавлено {fmt(n)} крестиков!\n\n{progress(total)}\n\nЕсли у вас возникнут вопросы, обратитесь к администраторам группы.'); return
     if cmd in ('/sub','/set'):
         n=positive(arg) if cmd=='/sub' else nonneg(arg)
         if n is None: await send(vk,peer,'Укажите целое неотрицательное число.'); return
