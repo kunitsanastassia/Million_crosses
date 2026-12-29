@@ -1,4 +1,5 @@
-import asyncio, json, os, random, threading
+import asyncio, json, os, random, threading, time
+from requests.exceptions import RequestException
 from pathlib import Path
 import vk_api
 from dotenv import load_dotenv
@@ -72,9 +73,44 @@ async def process(vk,m,admins_set):
         await send(vk,peer,f'🔧 {"Вычтено: "+fmt(n) if cmd=="/sub" else "Общий счёт установлен на "+fmt(total)}.\n\n{progress(total)}')
 
 def reader(loop,queue,gid):
-    session=vk_api.VkApi(token=TOKEN); lp=VkBotLongPoll(session,gid)
-    for event in lp.listen():
-        if event.type==VkBotEventType.MESSAGE_NEW: loop.call_soon_threadsafe(queue.put_nowait,event.obj.message)
+    poll = None
+    delay = 1
+    was_connected = False
+    while True:
+        try:
+            if poll is None:
+                poll = VkBotLongPoll(vk_api.VkApi(token=TOKEN), gid)
+            events = poll.check()
+        except (RequestException, vk_api.exceptions.ApiHttpError) as exc:
+            # Keep the same Long Poll cursor when a request times out.
+            print(f'Связь с ВК прервалась ({type(exc).__name__}). Повтор через {delay} сек.')
+            was_connected = False
+            time.sleep(delay)
+            delay = min(delay * 2, 30)
+            continue
+        except vk_api.exceptions.ApiError as exc:
+            if exc.code not in (6, 9, 10):
+                print(f'ВК отклонил подключение (код {exc.code}).')
+                return
+            print(f'Временная ошибка ВК (код {exc.code}). Повтор через {delay} сек.')
+            was_connected = False
+            time.sleep(delay)
+            delay = min(delay * 2, 30)
+            continue
+        except Exception as exc:
+            print(f'Не удалось читать сообщения ВК ({type(exc).__name__}).')
+            return
+        if not was_connected:
+            print('Связь с ВК установлена. Бот принимает сообщения.')
+            was_connected = True
+        delay = 1
+        for event in events:
+            if event.type == VkBotEventType.MESSAGE_NEW:
+                try:
+                    asyncio.run_coroutine_threadsafe(queue.put(event.obj.message), loop).result()
+                except Exception as exc:
+                    print(f'Не удалось передать сообщение в очередь ({type(exc).__name__}).')
+                    return
 
 async def worker(queue,vk,admins_set):
     while True:
@@ -87,7 +123,10 @@ async def main():
     gid,admins_set=config(); vk=vk_api.VkApi(token=TOKEN).get_api(); q=asyncio.Queue(maxsize=QUEUE_MAXSIZE); loop=asyncio.get_running_loop()
     w=asyncio.create_task(worker(q,vk,admins_set)); t=threading.Thread(target=reader,args=(loop,q,gid),daemon=True); t.start()
     print(f'Бот запущен. Очередь: {QUEUE_MAXSIZE}. Хранится только state.json')
-    try: await asyncio.Event().wait()
+    try:
+        while t.is_alive() and not w.done():
+            await asyncio.sleep(1)
+        raise RuntimeError('Бот перестал принимать или обрабатывать сообщения; Docker перезапустит его.')
     finally: w.cancel(); await asyncio.gather(w,return_exceptions=True)
 
 if __name__=='__main__': asyncio.run(main())
